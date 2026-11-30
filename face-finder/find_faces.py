@@ -14,6 +14,11 @@ another number of faces, or a box that moved (overlap under --same-box). A
 photo whose thumbnail changed after its scan needs this; an import that
 changes a thumbnail now retires its faces itself.
 
+With LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN set in the environment, every request
+carries it as "Authorization: Bearer", so --store-url may be llm-bridge-server's
+/photos prefix once the bridge holds photo-store; unset, no credential is sent,
+as photo-store itself takes none.
+
 Workers split the photos by id number, so several can run at once without
 scanning the same photo twice. The models download to ~/.insightface on the
 first run. buffalo_l is licensed for non-commercial use only.
@@ -22,6 +27,7 @@ first run. buffalo_l is licensed for non-commercial use only.
 import argparse
 import base64
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -33,6 +39,19 @@ from insightface.app import FaceAnalysis
 
 MODEL = "insightface-buffalo_l"
 
+# The variable a service principal's token file sets, which the scheduler job
+# loads into the environment before it runs this.
+BRIDGE_TOKEN_VARIABLE = "LLM_BRIDGE_SERVICE_PRINCIPAL_TOKEN"
+
+
+def request_headers():
+    """The headers of every request: JSON, and the bridge token when set."""
+    headers = {"Content-Type": "application/json"}
+    token = os.environ.get(BRIDGE_TOKEN_VARIABLE, "")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
 
 def call(store_url, method, path, body=None):
     """One request to photo-store. A refused connection is retried for up to
@@ -40,7 +59,7 @@ def call(store_url, method, path, body=None):
     data = None if body is None else json.dumps(body).encode()
     for attempt in range(25):
         request = urllib.request.Request(store_url + path, data=data, method=method,
-                                         headers={"Content-Type": "application/json"})
+                                         headers=request_headers())
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 return response.status, response.read()
