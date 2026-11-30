@@ -42,7 +42,8 @@ type Client struct {
 	HTTP *http.Client
 }
 
-// GetJSON reads a JSON answer into out; a 404 is ErrNotFound.
+// GetJSON reads a JSON answer into out. A 404 is ErrNotFound only when the
+// service says so in its own JSON error; any other 404 is an error.
 func (c Client) GetJSON(target string, headers map[string]string, out any) error {
 	request, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
@@ -61,7 +62,10 @@ func (c Client) GetJSON(target string, headers map[string]string, out any) error
 		return err
 	}
 	if response.StatusCode == http.StatusNotFound {
-		return ErrNotFound
+		if storeSaysNotFound(body) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("GET %s: 404 that is not the service's own miss (a wrong address?): %s", target, bytes.TrimSpace(body))
 	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: %d %s", target, response.StatusCode, bytes.TrimSpace(body))
@@ -69,8 +73,20 @@ func (c Client) GetJSON(target string, headers map[string]string, out any) error
 	return json.Unmarshal(body, out)
 }
 
-// ErrNotFound is a 404.
+// ErrNotFound is a service's own 404 for a record it does not have.
 var ErrNotFound = fmt.Errorf("not found")
+
+// storeSaysNotFound reports whether a 404 body is the service's own miss.
+// people-store, journal-store, message-store and multichat each answer one
+// as a JSON object with an "error"; Go's router answers a route it does not
+// have with the text "404 page not found", which says nothing about the
+// record and means the address is wrong.
+func storeSaysNotFound(body []byte) bool {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &answer) == nil && answer.Error != ""
+}
 
 // PostJSON sends payload and answers the status and body.
 func (c Client) PostJSON(target string, payload any) (int, []byte, error) {
