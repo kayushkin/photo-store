@@ -428,8 +428,9 @@ type Sighting struct {
 // Sightings lists the places live photos were found on one machine (every
 // machine when it is ""), ordered by photo and place, for paging.
 func (s *Store) Sightings(sourceMachine string, limit, offset int) ([]Sighting, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 1000
+	limit, err := pageLimit(limit, 1000, 5000)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT s.photo_id, s.source_machine, s.source_path, s.folder, s.seen_at, p.media_type, p.tags
 		FROM photo_sightings s JOIN photos p ON p.id = s.photo_id
@@ -512,6 +513,20 @@ const (
 	maximumLimit = 1000
 )
 
+// pageLimit is the number of rows a list route returns: requested, or
+// defaultRows when the caller sent none. A limit above maximumRows is an error
+// that names the maximum, never a quiet cap: a caller that pages until a short
+// page would read the capped page as the last one and stop with rows unread.
+func pageLimit(requested, defaultRows, maximumRows int) (int, error) {
+	if requested <= 0 {
+		return defaultRows, nil
+	}
+	if requested > maximumRows {
+		return 0, fmt.Errorf("%w: limit must be at most %d, got %d", ErrInvalid, maximumRows, requested)
+	}
+	return requested, nil
+}
+
 // List answers GET /photos.
 // whereClause turns a filter into the SQL that selects its photos: "" or
 // " WHERE …", and its arguments. Paging is not part of it.
@@ -578,11 +593,10 @@ func (s *Store) List(filter Filter) ([]Photo, error) {
 		return nil, err
 	}
 	query := `SELECT ` + photoColumns + ` FROM photos` + whereSQL
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = defaultLimit
+	limit, err := pageLimit(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
-	limit = min(limit, maximumLimit)
 	query += ` ORDER BY taken_at, seq LIMIT ? OFFSET ?`
 	args = append(args, limit, max(filter.Offset, 0))
 	rows, err := s.db.Query(query, args...)
@@ -744,11 +758,12 @@ func (s *Store) Revisions(id string, limit, offset int) ([]Revision, error) {
 	if _, err := getRow(s.db, id); err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
-		limit = defaultLimit
+	limit, err := pageLimit(limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT revision_id, reason, replaced_at, row_json FROM photo_revisions WHERE photo_id = ?
-		ORDER BY revision_id DESC LIMIT ? OFFSET ?`, id, min(limit, maximumLimit), max(offset, 0))
+		ORDER BY revision_id DESC LIMIT ? OFFSET ?`, id, limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}

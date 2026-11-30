@@ -7,6 +7,10 @@ of each (`<data dir>/thumbnails/<sha256>.jpg`) and its facts. SQLite at
 `<data dir>/photo-store.db` (default `~/.config/photo-store`, directory 0700,
 file 0600).
 
+Every list route takes `?limit=` up to a maximum given in its row. A limit above
+the maximum is a 400 that names the maximum, never a quietly shorter page, so a
+caller that pages until a short page cannot stop early.
+
 ## Settings
 
 | Variable | Default | What it is |
@@ -41,23 +45,24 @@ file 0600).
 | `GET` | `/date-sources` | `["exif","filename","mtime","message","upload","google_photos","unknown"]` |
 | `GET` | `/tags` | every tag on a live photo with how many live photos carry it, most used first: `[{tag, photos}]` |
 | `POST` | `/face-scans` | `{photo_id, model, faces:[{box:{left,top,right,bottom}, detection_score, embedding_float32_base64}]}`: what one face model found on one photo's thumbnail, all or nothing; an empty `faces` records that it found none. Boxes are fractions of the thumbnail, up to 0.5 past an edge. The embedding is stored normalized to length 1. A photo already scanned by the model is a **409**, so a face id keeps meaning one face, unless the body sets `"replaces": true`: then the faces of the earlier scan are retired and the new ones get new ids. **201** with the faces |
-| `GET` | `/face-scans/pending` | `?model=` (required) `&limit=`: ids of live, unpurged images that model has not scanned, oldest first |
+| `GET` | `/face-scans/pending` | `?model=` (required) `&limit=` (default and max 1000): ids of live, unpurged images that model has not scanned, oldest first |
 | `GET` | `/faces` | faces on live photos in id order, retired faces left out: `?photo_id=`, `?model=`, `?after=<face id>` to page, `?include_embeddings=true`, `?limit=` (default and max 5000) |
 | `GET` | `/photos/{id}/faces` | the photo's faces, no embeddings |
 | `GET` | `/faces/{id}/image` | the face cut from its photo's thumbnail with a third of its size around it, a JPEG; a purged photo's is a **410** |
 | `GET` | `/photo-person-statuses` | `["suggested","confirmed","rejected"]` |
-| `GET` | `/photo-people` | who is in which live photo: `?photo_id=`, `?person_id=`, `?status=`, `?limit=`, `?offset=` |
+| `GET` | `/photo-people` | who is in which live photo: `?photo_id=`, `?person_id=`, `?status=`, `?limit=` (default and max 5000), `?offset=` |
 | `POST` | `/photo-people` | `{photo_id, person_id, face_id, status, confidence, evidence, proposed_by, decided_by}`: `person_id` is people-store's (`person_000001`); `status` is `suggested` or `confirmed`, which needs `decided_by`; `face_id` must be on the photo. For a pair already linked it only moves a suggestion upward: a confirmed or **rejected** link is answered as it stands (200), so no matcher undoes a person's rejection. **201** when created |
 | `PATCH` | `/photo-people/{id}` | any of `status`, `decided_by`, `face_id`, `evidence`; a status change needs `decided_by`. Every change keeps the old row in `photo_person_revisions` |
 | `GET` | `/people-counts` | `[{person_id, confirmed, suggested}]` over live photos, rejected links left out, most confirmed first |
 | `GET` | `/face-group-statuses` | `["open","named","not_known","mixed"]` |
-| `GET` | `/face-groups` | groups of faces a grouper found to be one person, the most photos first: `?status=`, `?person_id=`, `?limit=` (default 100), `?offset=`. Each has `face_count`, `photo_count`, `first_taken_at`, `last_taken_at`, up to 12 `sample_face_ids` (one per photo, spread evenly from the most typical to the least, so an odd face shows) and its `guesses`, newest first |
+| `GET` | `/face-groups` | groups of faces a grouper found to be one person, the most photos first: `?status=`, `?person_id=`, `?limit=` (default 100, max 1000), `?offset=`. Each has `face_count`, `photo_count`, `first_taken_at`, `last_taken_at`, up to 12 `sample_face_ids` (one per photo, spread evenly from the most typical to the least, so an odd face shows) and its `guesses`, newest first |
 | `POST` | `/face-groups` | `{model, made_by, members:[{face_id, similarity}]}`: a new open group. A face that is retired, on a deleted photo or found by another model is a 400; a face already in a group is a **409**. **201** with the group |
 | `GET` | `/face-groups/{id}` | one group with every face in `members` (`face_id`, `photo_id`, `similarity` to its average face, `taken_at`, `folder`) |
 | `POST` | `/face-groups/{id}/members` | `{members:[{face_id, similarity}]}`: faces that belong to an **open** group; a decided group is a 409 |
 | `POST` | `/face-groups/{id}/guesses` | `{person_id, confidence, evidence, proposed_by}`: who a model or the context thinks it is; `person_id` `""` means nobody in people-store. Kept as written. **201** |
 | `POST` | `/face-groups/{id}/decision` | `{status, person_id, decided_by, excluded_face_ids}`: a person saying who it is. `excluded_face_ids` leave the group first, free to be grouped again. `named` (needs `person_id`) confirms every remaining face as the person through the rules of `POST /photo-people` (a rejection holds, a confirmed link stays) and rejects suggestions of anyone else on those faces; `not_known` is someone not to name; `mixed` is more than one person. An open group can be decided, a `not_known` or `mixed` one can still be named, and a `named` one can only be named as someone else with nothing left out, which rejects the first person's links on its faces (`previous_person_rejected`); anything else on a named group is a **409**. Answers `{group, confirmed, already_confirmed, kept_rejected, others_rejected, excluded, previous_person_rejected}` |
 | `GET` | `/photos` | live photos, oldest taken first. `?from=` (inclusive) `&to=` (exclusive) on `taken_at`, `?folder=`, `?q=` (every word in the description or tags), `?tag=`, `?person=` (a `person_…` confirmed in it), `?described=true|false`, `?has_gps=true`, `?sha256=` (the original file's hash: the one photo with it, or none), `?include_deleted=true`, `?exclude_tag=` (repeatable: leave out photos carrying it), `?limit=` (default 100, max 1000), `?offset=` |
+| `GET` | `/sightings` | every place an import found a live photo, by photo then place: `?source_machine=` (every machine when empty), `?limit=` (default 1000, max 5000), `?offset=` |
 | `GET` | `/taken-activity` | live photos counted per span of `taken_at`, earliest first: `[{start, photos, sample_photo_ids}]`. `?interval=` `day`, `week` (from Monday), `month` or `year`; `?time_zone=` an IANA zone, required, in which spans start (`start` is epoch seconds); `?samples=` 0–24 ids per span, spread evenly through it; the same `from`, `to`, `folder`, `q`, `tag`, `person`, `described`, `has_gps` and `exclude_tag` as `/photos`. Photos with no `taken_at` are not counted |
 | `POST` | `/imports` | `{"photos":[ImportPhoto…]}` with `thumbnail_jpeg` as base64. Upsert by `sha256`: new is created, known with the same facts is skipped, known with other facts is updated after a revision. **Description and tags are never touched by an import.** One bad photo is a 400 naming its index and writes nothing. A known photo whose thumbnail arrives with other bytes has its faces retired and its scans forgotten, so it is scanned again; `faces_retired` in the answer counts them |
 | `GET` | `/photos/{id}` | deleted is 404 unless `?include_deleted=true` |
@@ -65,7 +70,7 @@ file 0600).
 | `DELETE` | `/photos/{id}` | soft, **204** |
 | `POST` | `/photos/{id}/restore` | a purged photo is a **409** |
 | `POST` | `/photos/{id}/purge` | removes the photo for good, for a picture that must not be kept (an ID, a card, a document): deletes its thumbnail file, blanks its description in the row and every revision, marks it deleted and purged, and makes every later import skip it. The row stays so a citation still resolves. Again is a no-op. Answers the photo |
-| `GET` | `/photos/{id}/revisions` | newest first, each the whole row as it was |
+| `GET` | `/photos/{id}/revisions` | newest first, each the whole row as it was: `?limit=` (default 100, max 1000), `?offset=` |
 | `GET` | `/photos/{id}/thumbnail` | the JPEG; served for a deleted photo too, so a citation keeps drawing; a purged photo is a **410** |
 
 ## Importing

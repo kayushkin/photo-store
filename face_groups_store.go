@@ -204,9 +204,9 @@ func (s *Store) FaceGroups(filter FaceGroupFilter) ([]FaceGroup, error) {
 	if filter.PersonID != "" {
 		where, args = append(where, "face_groups.person_id = ?"), append(args, filter.PersonID)
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumLimit {
-		limit = 100
+	limit, err := pageLimit(filter.Limit, defaultLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	args = append(args, limit, max(filter.Offset, 0))
 	rows, err := s.db.Query(`SELECT face_groups.id FROM face_groups

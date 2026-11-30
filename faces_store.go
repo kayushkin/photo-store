@@ -186,8 +186,9 @@ func (s *Store) PhotosNotScanned(model string, limit int) ([]string, error) {
 	if strings.TrimSpace(model) == "" {
 		return nil, fmt.Errorf("%w: model is required", ErrInvalid)
 	}
-	if limit <= 0 || limit > maximumLimit {
-		limit = maximumLimit
+	limit, err := pageLimit(limit, maximumLimit, maximumLimit)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT id FROM photos WHERE deleted_at = 0 AND purged_at = 0 AND media_type LIKE 'image/%'
 		AND NOT EXISTS (SELECT 1 FROM face_scans WHERE face_scans.photo_id = photos.id AND face_scans.model = ?)
@@ -239,9 +240,9 @@ func (s *Store) Faces(filter FaceFilter) ([]Face, error) {
 		where = append(where, "faces.seq > ?")
 		args = append(args, afterSeq)
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumFaceLimit {
-		limit = maximumFaceLimit
+	limit, err := pageLimit(filter.Limit, maximumFaceLimit, maximumFaceLimit)
+	if err != nil {
+		return nil, err
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(`SELECT faces.id, faces.photo_id, faces.model, faces.box_left, faces.box_top, faces.box_right, faces.box_bottom,
@@ -492,9 +493,9 @@ func (s *Store) PhotoPeople(filter PhotoPersonFilter) ([]PhotoPerson, error) {
 	if filter.Status != "" && !slices.Contains(PhotoPersonStatuses, filter.Status) {
 		return nil, fmt.Errorf("%w: status is one of %s", ErrInvalid, strings.Join(PhotoPersonStatuses, ", "))
 	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maximumFaceLimit {
-		limit = maximumFaceLimit
+	limit, err := pageLimit(filter.Limit, maximumFaceLimit, maximumFaceLimit)
+	if err != nil {
+		return nil, err
 	}
 	args = append(args, limit, max(filter.Offset, 0))
 	rows, err := s.db.Query(`SELECT `+photoPersonColumnsJoinedToPhotos+` FROM photo_people JOIN photos ON photos.id = photo_people.photo_id
